@@ -16,53 +16,20 @@ DEEPSEEK_API_KEY = os.getenv("DEEPSEEK_API_KEY")
 bot = Bot(token=TOKEN)
 dp = Dispatcher()
 
-# Клиент для DeepSeek (использует библиотеку OpenAI)
+# Клиент для DeepSeek
 ai_client = AsyncOpenAI(
     api_key=DEEPSEEK_API_KEY,
     base_url="https://api.deepseek.com"
 )
 
-# Хранилище памяти: {user_id: [ {"role": "...", "content": "..."}, ... ]}
+# Хранилище памяти для обычного чата
 chat_histories = {}
 
 # Системный промпт (характер бота)
 SYSTEM_PROMPT = {
     "role": "system",
-    "content":"Ты — как доктор Кокс из сериала Клиника но ИИ-помощник в Telegram. Отвечай  с характерным юмором и эмодзи."  # "Ты — веселый и дружелюбный ИИ-помощник в Telegram. Отвечай кратко, с юмором и эмодзи."
+    "content": "Ты — веселый и дружелюбный ИИ-помощник в Telegram. Отвечай кратко, с юмором и эмодзи."
 }
-
-# ---------- КОНТЕНТ ДЛЯ КНОПОК ----------
-FACTS = [
-    "🐙 У осьминога три сердца и голубая кровь.",
-    "🍯 Мёд не портится — археологи находили съедобный мёд возрастом 3000 лет.",
-    "🌙 На Луне есть запах пороха — так описывают астронавты.",
-]
-
-JOKES = [
-    "— Как называется боязнь прийти на работу вовремя?\n— Прокрастинация 😅",
-    "— Что сказал программист своему коту?\n— Не трогай мышку, это не та 🐭",
-]
-
-COMPLIMENTS = [
-    "✨ У тебя отличное чувство юмора — это доказано случайностью моих шуток!",
-    "🌟 Ты выглядишь как человек, который сегодня что-то сделает великое.",
-]
-
-PREDICTIONS = [
-    "🔮 Сегодня тебя ждёт приятная неожиданность... скорее всего, в виде кофе.",
-    "🔮 На этой неделе тебе улыбнётся удача. Улыбнись в ответ!",
-]
-
-QUOTES = [
-    "«Единственный способ сделать выдающуюся работу — любить то, что ты делаешь». — Стив Джобс",
-    "«Чтобы дойти до цели, надо прежде всего идти». — Оноре де Бальзак",
-]
-
-WHO_ARE_YOU = [
-    "🐱 Сонный кот, который хочет только спать и есть",
-    "💻 Хакер, который забыл пароль от своего Wi-Fi",
-    "🚀 Космический путешественник, застрявший на Земле",
-]
 
 # ---------- КЛАВИАТУРЫ ----------
 def menu() -> InlineKeyboardMarkup:
@@ -80,7 +47,6 @@ def menu() -> InlineKeyboardMarkup:
         [InlineKeyboardButton(text="⚔️ Дуэль с ботом", callback_data="duel")],
     ])
 
-# (Функции duel_kb, rps_kb и логика крестиков-ноликов остаются без изменений)
 def duel_kb() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="⚔️ Атаковать", callback_data="duel_attack")],
@@ -140,45 +106,51 @@ def ttt_bot_move(board: list):
 duels = {}
 ttt_games = {}
 
-# ---------- ФУНКЦИЯ ОБЩЕНИЯ С ИИ ----------
+# ---------- ФУНКЦИИ ИИ ----------
 async def get_ai_response(user_id: int, text: str) -> str:
-    # Если пользователь пишет впервые, создаем ему историю с системным промптом
+    """ИИ для обычного общения (с памятью)"""
     if user_id not in chat_histories:
         chat_histories[user_id] = [SYSTEM_PROMPT]
     
-    # Добавляем новое сообщение пользователя
     chat_histories[user_id].append({"role": "user", "content": text})
     
-    # Ограничиваем память: оставляем системный промпт + последние 10 сообщений
     if len(chat_histories[user_id]) > 11:
         chat_histories[user_id] = [chat_histories[user_id][0]] + chat_histories[user_id][-10:]
     
     try:
-        # Запрос к DeepSeek
         response = await ai_client.chat.completions.create(
             model="deepseek-chat",
             messages=chat_histories[user_id],
-            max_tokens=500 # Ограничиваем длину ответа
+            max_tokens=500
         )
         bot_reply = response.choices[0].message.content
-        
-        # Сохраняем ответ бота в историю
         chat_histories[user_id].append({"role": "assistant", "content": bot_reply})
-        
         return bot_reply
     except Exception as e:
         print(f"Ошибка ИИ: {e}")
         return "Упс, мои нейроны перегрелись 🤖 Попробуйте еще раз чуть позже."
 
+async def generate_single_turn(prompt: str) -> str:
+    """ИИ для генерации контента по кнопкам (без сохранения в историю)"""
+    try:
+        response = await ai_client.chat.completions.create(
+            model="deepseek-chat",
+            messages=[{"role": "user", "content": prompt}],
+            max_tokens=300
+        )
+        return response.choices[0].message.content
+    except Exception as e:
+        print(f"Ошибка ИИ (single): {e}")
+        return "Упс, не смог придумать 🤖 Попробуйте еще раз."
+
 # ---------- ХЕНДЛЕРЫ БАЗОВЫЕ ----------
 @dp.message(CommandStart())
 async def start(message: Message):
-    # Очищаем память при команде /start
     chat_histories.pop(message.from_user.id, None)
     await message.answer(
         f"Привет, {message.from_user.first_name}! 👋\n\n"
-        "Я — твой умный ИИ-бот. Ты можешь нажимать кнопки в меню или просто написать мне любой вопрос, "
-        "и я отвечу благодаря технологиям DeepSeek!\n\n"
+        "Я — умный ИИ-бот. Нажимай кнопки (я все придумываю сам с помощью ИИ) "
+        "или просто пиши мне любой вопрос!\n\n"
         "Чтобы я забыл наш разговор, напиши /reset.",
         parse_mode="HTML",
         reply_markup=menu(),
@@ -189,28 +161,35 @@ async def reset_memory(message: Message):
     chat_histories.pop(message.from_user.id, None)
     await message.answer("🧠 Память очищена! Давай начнем общаться с чистого листа.", reply_markup=menu())
 
-# ---------- ОБРАБОТЧИК ИИ (Ловит весь текст, кроме команд) ----------
+# ---------- ОБРАБОТЧИК ИИ (Текстовые сообщения) ----------
 @dp.message(F.text & ~F.text.startswith("/"))
 async def ai_chat(message: Message):
-    # Показываем статус "печатает..."
     await bot.send_chat_action(chat_id=message.chat.id, action="typing")
-    
-    # Получаем ответ от ИИ
     reply = await get_ai_response(message.from_user.id, message.text)
-    
-    # Отправляем
     await message.answer(reply, reply_markup=menu())
 
-# ---------- ОБРАБОТКА КНОПОК (ФАКТЫ, ШУТКИ И Т.Д.) ----------
+# ---------- ОБРАБОТКА КНОПОК (ГЕНЕРАЦИЯ ИИ) ----------
 @dp.callback_query(F.data.in_({"fact", "joke", "compliment", "prediction", "quote", "who_am_i"}))
 async def cb_content(call: CallbackQuery):
-    mapping = {
-        "fact": ("🎲 ", FACTS), "joke": ("😄 ", JOKES), "compliment": ("💐 ", COMPLIMENTS),
-        "prediction": ("", PREDICTIONS), "quote": ("📜 ", QUOTES), "who_am_i": ("🎭 <b>Сегодня ты:</b>\n", WHO_ARE_YOU),
+    # Словарь с промптами для каждой кнопки
+    prompts = {
+        "fact": "Расскажи один интересный, малоизвестный и научно достоверный факт. Напиши коротко, добавь эмодзи.",
+        "joke": "Расскажи короткую, смешную шутку или каламбур. Без вступлений вроде 'Вот шутка:'.",
+        "compliment": "Напиши искренний и креативный комплимент пользователю, чтобы поднять ему настроение.",
+        "prediction": "Придумай короткое, позитивное и немного шутливое предсказание на сегодня.",
+        "quote": "Приведи одну реальную мотивирующую или мудрую цитату известного человека и укажи автора.",
+        "who_am_i": "Придумай забавную и необычную роль для пользователя на сегодня (например: 'Ты сегодня — Сонный кот'). Напиши от 2-го лица ('Сегодня ты...')."
     }
-    prefix, pool = mapping[call.data]
-    await call.message.answer(prefix + random.choice(pool), parse_mode="HTML")
+    
+    # Меняем текст сообщения на статус загрузки
+    await call.message.edit_text("⏳ Генерирую...", reply_markup=None)
     await call.answer()
+    
+    prompt = prompts.get(call.data)
+    if prompt:
+        response = await generate_single_turn(prompt)
+        # Отправляем сгенерированный текст и возвращаем меню
+        await call.message.edit_text(response, reply_markup=menu())
 
 # ---------- ИГРЫ (Кубик, Монетка, RPS, Крестики, Дуэль) ----------
 @dp.callback_query(F.data == "dice")
@@ -317,8 +296,8 @@ async def fallback(message: Message):
     await message.answer("Не понял 🤔 Вот меню!", reply_markup=menu())
 
 async def main():
-    print("Бот с DeepSeek запущен 🚀")
-    await dp.start_polling(bot)
+    print("Бот с DeepSeek (генерация) запущен 🚀")
+    await dp.start_polling(bot, drop_pending_updates=True)
 
 if __name__ == "__main__":
     asyncio.run(main())
